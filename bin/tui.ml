@@ -136,7 +136,7 @@ let panel t w h =
       | Left -> "Could be the answer, by words left"
     in
     let room = max 1 (h - 4 - List.length probe) in
-    let shown = min room (min 20 n) in
+    let shown = min room n in
     let more = if n > shown then [ I.string dim (Printf.sprintf "…and %d more" (n - shown)) ] else [] in
     I.vcat
       ([ head ] @ probe @ [ I.void 0 1; I.string bold title ]
