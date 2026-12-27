@@ -5,20 +5,19 @@ open Notty.Infix
 open Solver
 
 type t = {
-  mutable rows : row list;  (** guesses in the order made *)
-  mutable input : string;  (** the guess being typed *)
-  mutable cur_row : int;  (** = List.length rows when on the input row *)
-  mutable cur_col : int;
-  mutable rare : bool;
-  mutable tab : int;  (** next suggestion Tab will fill in *)
-  mutable msg : string;
-  mutable result : result;
-  mutable quit : bool;
+  rows : row list;  (** guesses in the order made *)
+  input : string;  (** the guess being typed *)
+  cur_row : int;  (** = List.length rows when on the input row *)
+  cur_col : int;
+  rare : bool;
+  metric : metric;
+  tab : int;  (** next suggestion Tab will fill in *)
+  msg : string;
+  result : result;
 }
 
-let recompute t =
-  t.result <- solve ~rare:t.rare t.rows;
-  t.tab <- 0
+(* Re-solve after the guesses or settings change. *)
+let solved t = { t with result = solve ~metric:t.metric ~rare:t.rare t.rows; tab = 0 }
 
 let suggestions t =
   (match t.result.probe with Some (g, _) -> [ g ] | None -> [])
@@ -84,20 +83,29 @@ let bar width frac attr =
   I.string attr (String.concat "" (List.init full (fun _ -> "█")))
   <|> I.string dim (String.concat "" (List.init (width - full) (fun _ -> "░")))
 
-let panel t h =
+let panel t w h =
   let r = t.result in
   let n = Array.length r.candidates in
-  let max_h =
-    Float.max (if n > 0 then snd r.ranked.(0) else 0.) (match r.probe with Some (_, h) -> h | None -> 0.)
+  (* the bar is full for the best score shown, the probe included *)
+  let all = Array.to_list r.ranked @ Option.to_list r.probe |> List.map snd in
+  let max_bits = List.fold_left (fun m s -> Float.max m s.bits) 0. all in
+  let min_left = List.fold_left (fun m s -> Float.min m s.left) Float.infinity all in
+  let frac s =
+    match t.metric with
+    | Bits -> if max_bits = 0. then 0. else s.bits /. max_bits
+    | Left -> if s.left = 0. then 1. else min_left /. s.left
   in
-  let max_h = if max_h = 0. then 1. else max_h in
-  let line (i, h) =
+  (* word, bits and words left take 29 columns, "  rare" 6 more, and the last column stays clear *)
+  let bar_w = max 6 (min 20 (w - 36)) in
+  let num on x = I.string (if t.metric = on then A.empty else dim) x in
+  let line (i, s) =
     let w = words.(i) in
     let rep = repeats w in
     I.string (if rep then dim else bold) (String.uppercase_ascii w)
     <|> I.string A.empty "  "
-    <|> bar 20 (h /. max_h) (fg_of (if rep then Yellow else Green))
-    <|> I.string dim (Printf.sprintf " %5.2f bits" h)
+    <|> bar bar_w (frac s) (fg_of (if rep then Yellow else Green))
+    <|> num Bits (Printf.sprintf " %5.2f bits" s.bits)
+    <|> num Left (Printf.sprintf " %6.1f left" s.left)
     <|> I.string dim (if i >= n_answers then "  rare" else "")
   in
   let head =
@@ -118,11 +126,15 @@ let panel t h =
       | Some p ->
           [
             I.void 0 1;
-            I.string bold "To narrow it down faster (can't be the answer):";
+            I.string bold "Faster, but can't be the answer:";
             line p;
           ]
     in
-    let title = "Best guesses that could be the answer" in
+    let title =
+      match t.metric with
+      | Bits -> "Could be the answer, by bits"
+      | Left -> "Could be the answer, by words left"
+    in
     let room = max 1 (h - 4 - List.length probe) in
     let shown = min room (min 20 n) in
     let more = if n > shown then [ I.string dim (Printf.sprintf "…and %d more" (n - shown)) ] else [] in
@@ -132,7 +144,7 @@ let panel t h =
       @ more)
 
 let keys =
-  "type a guess, Enter adds it · Space colours the tile under the cursor · ←→↑↓ move · 1-5 colour tile N · Tab fills in a suggestion · Del removes a guess · ^N new game · ^R rare words · Esc quits"
+  "type a guess, Enter adds it · Space colours the tile under the cursor · ←→↑↓ move · 1-5 colour tile N · Tab fills in a suggestion · Del removes a guess · ^N new game · ^R rare words · ^L rank by bits or words left · Esc quits"
 
 let render t (w, h) =
   let title = I.string A.(st bold) " Wordle solver" <|> I.string dim (if t.rare then "  (including rare words)" else "") in
@@ -146,109 +158,119 @@ let render t (w, h) =
   in
   let body_h = h - 2 - I.height foot in
   let body =
-    if w >= 78 then b <|> I.pad ~l:3 (panel t body_h)
-    else b <-> panel t (body_h - I.height b)
+    if w >= 78 then b <|> I.pad ~l:3 (panel t (w - I.width b - 3) body_h)
+    else b <-> I.pad ~l:1 (panel t (w - 1) (body_h - I.height b))
   in
   I.vcat [ title; I.void 0 1; I.vsnap ~align:`Top (max 0 body_h) body; foot ]
 
 (* ---- keys ---- *)
 
+(* Tile [j] of guess [ri] goes to its next colour. *)
 let cycle t ri j =
-  match List.nth_opt t.rows ri with
-  | None -> ()
-  | Some r ->
-      r.marks.(j) <- next r.marks.(j);
-      t.cur_row <- ri;
-      t.cur_col <- j;
-      t.msg <- "";
-      recompute t
+  if ri < 0 || ri >= List.length t.rows then t
+  else
+    let bump r = { r with marks = Array.mapi (fun k m -> if k = j then next m else m) r.marks } in
+    solved { t with rows = List.mapi (fun i r -> if i = ri then bump r else r) t.rows; cur_row = ri; cur_col = j; msg = "" }
 
+let is_letter c = match Char.lowercase_ascii c with 'a' .. 'z' -> true | _ -> false
+
+let type_letter t c =
+  let n = List.length t.rows in
+  if String.length t.input >= 5 then { t with msg = "Press Enter to add the guess."; cur_row = n; cur_col = 4 }
+  else
+    let input = t.input ^ String.make 1 (Char.lowercase_ascii c) in
+    { t with input; msg = ""; cur_row = n; cur_col = min 4 (String.length input) }
+
+let add_guess t =
+  let n = List.length t.rows in
+  if String.length t.input < 5 then { t with msg = "A guess needs five letters." }
+  else if find t.input = None then { t with msg = String.uppercase_ascii t.input ^ " isn't in the word list." }
+  else
+    solved
+      {
+        t with
+        rows = t.rows @ [ { guess = t.input; marks = Array.make 5 Grey } ];
+        input = "";
+        cur_row = n;
+        cur_col = 0;
+        msg = "Now colour it to match the game: Space changes the tile, \u{2190}/\u{2192} move.";
+      }
+
+let next_suggestion t =
+  match suggestions t with
+  | [] -> t
+  | l ->
+      {
+        t with
+        input = words.(List.nth l (t.tab mod List.length l));
+        tab = t.tab + 1;
+        cur_row = List.length t.rows;
+        cur_col = 4;
+        msg = "Tab again for the next suggestion, Enter to add it.";
+      }
+
+let remove_guess t =
+  if t.cur_row >= List.length t.rows then t
+  else
+    let rows = List.filteri (fun i _ -> i <> t.cur_row) t.rows in
+    solved { t with rows; cur_row = min t.cur_row (List.length rows); msg = "Guess removed." }
+
+let switch_metric t =
+  let metric, msg =
+    match t.metric with
+    | Bits -> (Left, "Ranking by fewest words left on average.")
+    | Left -> (Bits, "Ranking by bits: how evenly a guess splits the words.")
+  in
+  solved { t with metric; msg }
+
+let switch_rare t =
+  let rare = not t.rare in
+  solved { t with rare; msg = (if rare then "Rare words can be answers." else "Only the usual answer list.") }
+
+(* The state after [key], or [None] to quit. *)
 let handle t key =
   let n = List.length t.rows in
   match key with
-  | `Escape, _ | `ASCII 'C', [ `Ctrl ] -> t.quit <- true
-  | `ASCII 'N', [ `Ctrl ] ->
-      t.rows <- [];
-      t.input <- "";
-      t.cur_row <- 0;
-      t.cur_col <- 0;
-      t.msg <- "New game.";
-      recompute t
-  | `ASCII 'R', [ `Ctrl ] ->
-      t.rare <- not t.rare;
-      t.msg <- (if t.rare then "Rare words can be answers." else "Only the usual answer list.");
-      recompute t
-  | `ASCII c, [] when Char.lowercase_ascii c >= 'a' && Char.lowercase_ascii c <= 'z' ->
-      if String.length t.input < 5 then begin
-        t.input <- t.input ^ String.make 1 (Char.lowercase_ascii c);
-        t.msg <- ""
-      end
-      else t.msg <- "Press Enter to add the guess.";
-      t.cur_row <- n;
-      t.cur_col <- min 4 (String.length t.input)
-  | `ASCII c, [] when c >= '1' && c <= '5' ->
-      let ri = if t.cur_row < n then t.cur_row else n - 1 in
-      cycle t ri (Char.code c - Char.code '1')
-  | `ASCII ' ', [] -> if t.cur_row < n then cycle t t.cur_row t.cur_col
+  | `Escape, _ | `ASCII 'C', [ `Ctrl ] -> None
+  | `ASCII 'N', [ `Ctrl ] -> Some (solved { t with rows = []; input = ""; cur_row = 0; cur_col = 0; msg = "New game." })
+  | `ASCII 'L', [ `Ctrl ] -> Some (switch_metric t)
+  | `ASCII 'R', [ `Ctrl ] -> Some (switch_rare t)
+  | `ASCII c, [] when is_letter c -> Some (type_letter t c)
+  | `ASCII ('1' .. '5' as c), [] -> Some (cycle t (if t.cur_row < n then t.cur_row else n - 1) (Char.code c - Char.code '1'))
+  | `ASCII ' ', [] -> Some (cycle t t.cur_row t.cur_col)
   | `Backspace, _ ->
-      if t.input <> "" then t.input <- String.sub t.input 0 (String.length t.input - 1);
-      t.cur_row <- n;
-      t.cur_col <- String.length t.input
-  | `Enter, _ ->
-      if String.length t.input < 5 then t.msg <- "A guess needs five letters."
-      else if find t.input = None then t.msg <- String.uppercase_ascii t.input ^ " isn't in the word list."
-      else begin
-        t.rows <- t.rows @ [ { guess = t.input; marks = Array.make 5 Grey } ];
-        t.input <- "";
-        t.cur_row <- n;
-        t.cur_col <- 0;
-        t.msg <- "Now colour it to match the game: Space changes the tile, ←/→ move.";
-        recompute t
-      end
-  | `Tab, _ -> (
-      match suggestions t with
-      | [] -> ()
-      | l ->
-          t.input <- words.(List.nth l (t.tab mod List.length l));
-          t.tab <- t.tab + 1;
-          t.cur_row <- n;
-          t.cur_col <- 4;
-          t.msg <- "Tab again for the next suggestion, Enter to add it.")
-  | `Arrow `Left, _ -> t.cur_col <- max 0 (t.cur_col - 1)
-  | `Arrow `Right, _ -> t.cur_col <- min 4 (t.cur_col + 1)
-  | `Arrow `Up, _ -> t.cur_row <- max 0 (t.cur_row - 1)
-  | `Arrow `Down, _ -> t.cur_row <- min n (t.cur_row + 1)
-  | `Delete, _ ->
-      if t.cur_row < n then begin
-        t.rows <- List.filteri (fun i _ -> i <> t.cur_row) t.rows;
-        t.cur_row <- min t.cur_row (List.length t.rows);
-        t.msg <- "Guess removed.";
-        recompute t
-      end
-  | _ -> ()
+      let input = if t.input = "" then "" else String.sub t.input 0 (String.length t.input - 1) in
+      Some { t with input; cur_row = n; cur_col = String.length input }
+  | `Enter, _ -> Some (add_guess t)
+  | `Tab, _ -> Some (next_suggestion t)
+  | `Arrow `Left, _ -> Some { t with cur_col = max 0 (t.cur_col - 1) }
+  | `Arrow `Right, _ -> Some { t with cur_col = min 4 (t.cur_col + 1) }
+  | `Arrow `Up, _ -> Some { t with cur_row = max 0 (t.cur_row - 1) }
+  | `Arrow `Down, _ -> Some { t with cur_row = min n (t.cur_row + 1) }
+  | `Delete, _ -> Some (remove_guess t)
+  | _ -> Some t
 
-let run ~rare rows =
-  let t =
-    {
-      rows;
-      input = "";
-      cur_row = List.length rows;
-      cur_col = 0;
-      rare;
-      tab = 0;
-      msg = "";
-      result = solve ~rare rows;
-      quit = false;
-    }
+let run ~metric ~rare rows =
+  let start =
+    solved
+      {
+        rows;
+        input = "";
+        cur_row = List.length rows;
+        cur_col = 0;
+        rare;
+        metric;
+        tab = 0;
+        msg = "";
+        result = { candidates = [||]; ranked = [||]; probe = None };
+      }
   in
   let term = Notty_unix.Term.create () in
-  let rec loop () =
+  let rec loop t =
     Notty_unix.Term.image term (render t (Notty_unix.Term.size term));
     match Notty_unix.Term.event term with
     | `End -> ()
-    | `Key k ->
-        handle t k;
-        if not t.quit then loop ()
-    | `Resize _ | `Mouse _ | `Paste _ -> loop ()
+    | `Key k -> Option.iter loop (handle t k)
+    | `Resize _ | `Mouse _ | `Paste _ -> loop t
   in
-  Fun.protect ~finally:(fun () -> Notty_unix.Term.release term) loop
+  Fun.protect ~finally:(fun () -> Notty_unix.Term.release term) (fun () -> loop start)
