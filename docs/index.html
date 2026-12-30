@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wordle solver</title>
+<meta name="description" content="A Wordle solver: the OCaml notty terminal app, compiled to JavaScript with js_of_ocaml and running in xterm.js.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
+<style>
+html, body { margin: 0; height: 100%; background: #16171a; color: #d8d8d8; font: 14px/1.4 system-ui, sans-serif; }
+body { display: flex; flex-direction: column; }
+#term { flex: 1; min-height: 0; padding: 12px 0 0 12px; }
+footer { padding: 6px 14px 10px; color: #8a8a90; font-size: 13px; }
+footer a { color: #b8b8c0; }
+</style>
+</head>
+<body>
+<div id="term"></div>
+<footer>OCaml and <a href="https://github.com/ocaml-community/notty-community">notty</a>, compiled with js_of_ocaml and drawn in xterm.js. Source: <a href="https://github.com/mtelvers/wordle">github.com/mtelvers/wordle</a></footer>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
+<script>
+  // The solver (wordle.bc.js) draws into this terminal and reads its keys.
+  const term = new Terminal({
+    fontFamily: '"DejaVu Sans Mono", Menlo, Consolas, monospace',
+    fontSize: 15,
+    macOptionIsMeta: true,  // so Option-N/R/L arrive as Alt-N/R/L
+    theme: { background: '#16171a' },
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById('term'));
+  fit.fit();
+  new ResizeObserver(() => fit.fit()).observe(document.getElementById('term'));
+  term.focus();
+  window.wordleTerm = term;
+</script>
+<script src="wordle.bc.js"></script>
+</body>
+</html>

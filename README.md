@@ -2,6 +2,8 @@
 
 A Wordle solver for the terminal. Enter each guess and the colours the game gave it, and it lists every word still possible, ranked by how much a guess would tell you.
 
+Try it in a browser: [mtelvers.github.io/wordle](https://mtelvers.github.io/wordle/). That is the same OCaml program compiled to JavaScript with js_of_ocaml.
+
 ![The full-screen interface after RAISE, with the remaining words ranked by bits](docs/screenshot.png)
 
 ## How it works
@@ -12,7 +14,7 @@ A Wordle solver for the terminal. Enter each guess and the colours the game gave
 
 Each word also shows the number of words you'd expect to be left after guessing it, and `--rank=left` (Ctrl-L in the interface) ranks by that instead. The two usually agree. Bits rewards a guess that splits the words into many small groups; words left penalises one large group more. After RAISE:yxxxy, DETER makes 36 groups but one of them holds 26 words (4.37 bits, 9.2 left), while OUTER makes 29 more even groups (4.09 bits, 8.7 left).
 
-**Word lists.** `bin/answers.txt` is the original game's 2,315 answers; `bin/allowed.txt` the 10,657 further words it accepts as guesses. Both are compiled into the binary. The NYT now picks answers by hand and has occasionally used a word outside the original list; `--rare` lets any accepted word be the answer.
+**Word lists.** `src/answers.txt` is the original game's 2,315 answers; `src/allowed.txt` the 10,657 further words it accepts as guesses. Both are compiled into the program. The NYT now picks answers by hand and has occasionally used a word outside the original list; `--rare` lets any accepted word be the answer.
 
 ## Build
 
@@ -20,7 +22,15 @@ Each word also shows the number of words you'd expect to be left after guessing 
 day10 build .
 ```
 
-or `dune build` in a switch with `notty-community` and `cmdliner` installed. The binary is `_build/default/bin/main.exe`, installed as `wordle`.
+or `dune build` in a switch with `notty-community`, `cmdliner` and `js_of_ocaml` installed. The terminal program is `_build/default/bin/main.exe`, installed as `wordle`.
+
+The build also compiles the browser version and copies it to `docs/wordle.bc.js`, which is committed: GitHub Pages serves `docs/` as [mtelvers.github.io/wordle](https://mtelvers.github.io/wordle/). Commit `docs/wordle.bc.js` whenever the OCaml changes.
+
+The code is split so both front ends share it:
+
+- `src/`: the `wordle` library. `Solver` filters and ranks words; `View` holds the interface's state, draws it with notty and handles keys, all without touching a terminal.
+- `bin/`: the terminal program. It reads keys and draws with `Notty_unix`, and parses the command line.
+- `js/`: the browser program. It draws into an [xterm.js](https://xtermjs.org) terminal with `Notty.Render`, and decodes its keys with `Notty.Unescape`, so the interface is exactly the terminal one.
 
 ## Use
 
@@ -38,6 +48,8 @@ With no arguments, `wordle` opens a full-screen interface:
 | Ctrl-R | allow rare words as answers |
 | Ctrl-L | rank by bits or by fewest words left |
 | Esc | quit |
+
+In a browser, which keeps Ctrl-N for itself, use Alt-N, Alt-R and Alt-L (Option on a Mac); they work in a terminal too.
 
 Given guesses, it prints the suggestions instead. Mark each letter `g` (green), `y` (yellow) or anything else (grey):
 

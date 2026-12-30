@@ -11,9 +11,10 @@ let index = Array.to_seqi words |> Seq.map (fun (i, w) -> (w, i)) |> Hashtbl.of_
 
 let find w = Hashtbl.find_opt index (String.lowercase_ascii w)
 
-(* Letters as 0..25, five per word. *)
-let letters = Bytes.init (n_words * 5) (fun k -> Char.chr (Char.code words.(k / 5).[k mod 5] - 97))
-let letter i j = Char.code (Bytes.unsafe_get letters ((i * 5) + j))
+(* Letters as 0..25, five per word.  An int array rather than Bytes: it is as fast natively and
+   becomes a plain array under js_of_ocaml, where Bytes access is several times slower. *)
+let letters = Array.init (n_words * 5) (fun k -> Char.code words.(k / 5).[k mod 5] - 97)
+let letter i j = Array.unsafe_get letters ((i * 5) + j)
 
 type mark = Grey | Yellow | Green
 

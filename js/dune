@@ -1,0 +1,12 @@
+(executable
+ (name wordle_js)
+ (modes js)
+ (libraries wordle notty-community js_of_ocaml))
+
+; docs/wordle.bc.js is committed, so build it small whatever the profile.
+(env
+ (_
+  (js_of_ocaml
+   (compilation_mode whole_program)
+   (flags (:standard --opt 3))
+   (sourcemap no))))

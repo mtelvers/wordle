@@ -1,4 +1,5 @@
-(* Full-screen interface: the board on the left, ranked suggestions on the right. *)
+(* The full-screen interface, independent of the terminal: [init], [handle] a key, [render].
+   The board is on the left, ranked suggestions on the right. *)
 
 open Notty
 open Notty.Infix
@@ -143,10 +144,14 @@ let panel t w h =
       @ List.map line (Array.to_list (Array.sub r.ranked 0 shown))
       @ more)
 
-let keys =
-  "type a guess, Enter adds it · Space colours the tile under the cursor · ←→↑↓ move · 1-5 colour tile N · Tab fills in a suggestion · Del removes a guess · ^N new game · ^R rare words · ^L rank by bits or words left · Esc quits"
+let keys_common =
+  "type a guess, Enter adds it \u{b7} Space colours the tile under the cursor \u{b7} \u{2190}\u{2192}\u{2191}\u{2193} move \u{b7} 1-5 colour tile N \u{b7} Tab fills in a suggestion \u{b7} Del removes a guess"
 
-let render t (w, h) =
+(* Help lines for a terminal, and for a browser, which keeps Ctrl-N and Esc for itself. *)
+let keys_terminal = keys_common ^ " \u{b7} ^N new game \u{b7} ^R rare words \u{b7} ^L rank by bits or words left \u{b7} Esc quits"
+let keys_browser = keys_common ^ " \u{b7} Alt-N new game \u{b7} Alt-R rare words \u{b7} Alt-L rank by bits or words left"
+
+let render ?(keys = keys_terminal) t (w, h) =
   let title = I.string A.(st bold) " Wordle solver" <|> I.string dim (if t.rare then "  (including rare words)" else "") in
   let b = I.pad ~l:1 (board t) in
   let foot =
@@ -232,9 +237,9 @@ let handle t key =
   let n = List.length t.rows in
   match key with
   | `Escape, _ | `ASCII 'C', [ `Ctrl ] -> None
-  | `ASCII 'N', [ `Ctrl ] -> Some (solved { t with rows = []; input = ""; cur_row = 0; cur_col = 0; msg = "New game." })
-  | `ASCII 'L', [ `Ctrl ] -> Some (switch_metric t)
-  | `ASCII 'R', [ `Ctrl ] -> Some (switch_rare t)
+  | `ASCII ('N' | 'n'), [ (`Ctrl | `Meta) ] -> Some (solved { t with rows = []; input = ""; cur_row = 0; cur_col = 0; msg = "New game." })
+  | `ASCII ('L' | 'l'), [ (`Ctrl | `Meta) ] -> Some (switch_metric t)
+  | `ASCII ('R' | 'r'), [ (`Ctrl | `Meta) ] -> Some (switch_rare t)
   | `ASCII c, [] when is_letter c -> Some (type_letter t c)
   | `ASCII ('1' .. '5' as c), [] -> Some (cycle t (if t.cur_row < n then t.cur_row else n - 1) (Char.code c - Char.code '1'))
   | `ASCII ' ', [] -> Some (cycle t t.cur_row t.cur_col)
@@ -250,27 +255,16 @@ let handle t key =
   | `Delete, _ -> Some (remove_guess t)
   | _ -> Some t
 
-let run ~metric ~rare rows =
-  let start =
-    solved
-      {
-        rows;
-        input = "";
-        cur_row = List.length rows;
-        cur_col = 0;
-        rare;
-        metric;
-        tab = 0;
-        msg = "";
-        result = { candidates = [||]; ranked = [||]; probe = None };
-      }
-  in
-  let term = Notty_unix.Term.create () in
-  let rec loop t =
-    Notty_unix.Term.image term (render t (Notty_unix.Term.size term));
-    match Notty_unix.Term.event term with
-    | `End -> ()
-    | `Key k -> Option.iter loop (handle t k)
-    | `Resize _ | `Mouse _ | `Paste _ -> loop t
-  in
-  Fun.protect ~finally:(fun () -> Notty_unix.Term.release term) (fun () -> loop start)
+let init ~metric ~rare rows =
+  solved
+    {
+      rows;
+      input = "";
+      cur_row = List.length rows;
+      cur_col = 0;
+      rare;
+      metric;
+      tab = 0;
+      msg = "";
+      result = { candidates = [||]; ranked = [||]; probe = None };
+    }

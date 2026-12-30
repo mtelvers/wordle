@@ -10,6 +10,9 @@
 
 (license MIT)
 
+(source
+ (github mtelvers/wordle))
+
 (package
  (name wordle)
  (synopsis "A Wordle solver for the terminal")
@@ -17,4 +20,6 @@
  (depends
   (ocaml (>= 5.0))
   notty-community
-  cmdliner))
+  cmdliner
+  js_of_ocaml
+  js_of_ocaml-compiler))

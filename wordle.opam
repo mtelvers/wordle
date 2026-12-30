@@ -6,11 +6,15 @@ description:
 maintainer: ["Mark Elvers <mark.elvers@tunbury.org>"]
 authors: ["Mark Elvers <mark.elvers@tunbury.org>"]
 license: "MIT"
+homepage: "https://github.com/mtelvers/wordle"
+bug-reports: "https://github.com/mtelvers/wordle/issues"
 depends: [
   "dune" {>= "3.19"}
   "ocaml" {>= "5.0"}
   "notty-community"
   "cmdliner"
+  "js_of_ocaml"
+  "js_of_ocaml-compiler"
   "odoc" {with-doc}
 ]
 build: [
@@ -27,4 +31,5 @@ build: [
     "@doc" {with-doc}
   ]
 ]
+dev-repo: "git+https://github.com/mtelvers/wordle.git"
 x-maintenance-intent: ["(latest)"]

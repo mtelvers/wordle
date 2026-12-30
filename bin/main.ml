@@ -1,4 +1,17 @@
 open Cmdliner
+open Wordle
+
+(* The interface in a real terminal: draw, wait for a key, repeat until it quits. *)
+let run ~metric ~rare rows =
+  let term = Notty_unix.Term.create () in
+  let rec loop t =
+    Notty_unix.Term.image term (View.render t (Notty_unix.Term.size term));
+    match Notty_unix.Term.event term with
+    | `End -> ()
+    | `Key k -> Option.iter loop (View.handle t k)
+    | `Resize _ | `Mouse _ | `Paste _ -> loop t
+  in
+  Fun.protect ~finally:(fun () -> Notty_unix.Term.release term) (fun () -> loop (View.init ~metric ~rare rows))
 
 let print ~metric ~rare ~count rows =
   let open Solver in
@@ -31,7 +44,7 @@ let main metric rare count interactive rows =
   match parse [] rows with
   | Error e -> `Error (false, e)
   | Ok rows ->
-      if interactive || (rows = [] && Unix.isatty Unix.stdout) then Tui.run ~metric ~rare rows
+      if interactive || (rows = [] && Unix.isatty Unix.stdout) then run ~metric ~rare rows
       else print ~metric ~rare ~count rows;
       `Ok ()
 

@@ -1,0 +1,7 @@
+; The page GitHub Pages serves: copy the compiled solver next to index.html.
+(rule
+ (mode promote)
+ (target wordle.bc.js)
+ (deps ../js/wordle_js.bc.js)
+ (action
+  (copy ../js/wordle_js.bc.js wordle.bc.js)))
